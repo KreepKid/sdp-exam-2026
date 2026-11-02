@@ -4,11 +4,21 @@ import { useLiveStore } from './stores/liveStore.js';
 import { useSensitiveAction } from './SensitiveActions.jsx';
 import { ReplayPanel } from './replay/ReplayPanel.jsx';
 
-export function ServicePanel({ id, title, description, controls, resource }) {
+// Explains an empty list by the stage that is actually failing, not with one generic message.
+function emptyState(id, connected, status, filter) {
+  if (filter) return ['No matching streams', 'No entity id, kind, or stream for this service contains the filter text.'];
+  if (!connected) return ['Backend disconnected', 'The browser cannot reach the backend. Reconnecting automatically.'];
+  if (status && !status.database) return ['Database unavailable', 'Live values still arrive, but nothing is being persisted until PostgreSQL is reachable.'];
+  if (status && !(status.broker && status.subscribed)) return ['MQTT broker unavailable', 'The backend is not subscribed. Check MQTT_BROKER_ADDRESS and credentials; the backend retries every 2 s.'];
+  return ['Subscribed, waiting for observations', `No arl/${id} message has arrived yet. Retained state appears immediately; telemetry at the service's own cadence. No sample data is fabricated.`];
+}
+
+export function ServicePanel({ id, title, description, controls, resource, summarize }) {
   const latest = useLiveStore((state) => state.latest);
   const topology = useLiveStore((state) => state.topologies[id]);
   const connected = useLiveStore((state) => state.connected);
-  const broker = useLiveStore((state) => state.status?.broker);
+  const status = useLiveStore((state) => state.status);
+  const broker = status?.broker;
   const commands = useLiveStore((state) => state.commands);
   const rows = useMemo(() => Object.values(latest).filter((row) => row.service === id), [latest, id]);
   const open = useSensitiveAction();
@@ -17,7 +27,7 @@ export function ServicePanel({ id, title, description, controls, resource }) {
   const [value, setValue] = useState(JSON.stringify(controls[0].value));
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('');
-  const filtered = rows.filter((row) => row.entityId.includes(filter) || row.stream.includes(filter));
+  const filtered = rows.filter((row) => [row.entityId, row.kind, row.stream].some((field) => field.includes(filter)));
 
   const select = (index) => {
     setChoice(index); setEntity(controls[index].entity); setValue(JSON.stringify(controls[index].value)); setError('');
@@ -41,11 +51,12 @@ export function ServicePanel({ id, title, description, controls, resource }) {
       <section className="panel"><div className="section-heading"><h3>Latest telemetry & state</h3>
         <label className="search-label">Filter<input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Entity or stream" /></label></div>
         {!connected && <p className="muted">Disconnected. Previously received values may be stale.</p>}
-        {!filtered.length && <div className="empty-state"><span className="empty-symbol">⌁</span><h3>Waiting for observations</h3>
-          <p>Connect the backend and ARL services to the same MQTT broker. No sample data is fabricated.</p></div>}
+        {!filtered.length && (() => { const [heading, detail] = emptyState(id, connected, status, filter);
+          return <div className="empty-state"><span className="empty-symbol">⌁</span><h3>{heading}</h3><p>{detail}</p></div>; })()}
         <div className="stream-list">{filtered.slice(0, 40).map((row) => <details key={row.topic}>
           <summary><strong>{row.entityId}</strong><span>{row.kind} / {row.stream}</span>
-            <time>{new Date(row.observedAt).toLocaleString()}</time></summary>
+            <time>{new Date(row.observedAt).toLocaleString()}</time>
+            {summarize && <span className="reading">{summarize(row)}</span>}</summary>
           <small>Persistence at receipt: {row.persistence}. Check replay for committed records.</small>
           <pre>{JSON.stringify(row.payload, null, 2)}</pre>
         </details>)}</div>

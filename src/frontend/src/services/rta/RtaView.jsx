@@ -15,8 +15,34 @@ const controls = [
   { key: 'request_recalibration', entity: 'dish-001', value: true },
 ];
 
+const deg = (rad) => typeof rad === 'number' ? `${(rad * 180 / Math.PI).toFixed(1)}°` : '—';
+const num = (value, unit, digits = 1) => typeof value === 'number' ? `${value.toFixed(digits)} ${unit}` : '—';
+
+// One-line reading from the spec's field names; raw payload stays available under the row.
+function summarize(row) {
+  const p = row.payload;
+  if (row.kind === 'state') {
+    const value = p.value;
+    if (value && typeof value === 'object' && !Array.isArray(value) && 'azimuth_rad' in value) {
+      return `az ${deg(value.azimuth_rad)} · el ${deg(value.elevation_rad)}`;
+    }
+    if (row.stream === 'last_calibration' && typeof value === 'number') return new Date(value).toLocaleString();
+    return Array.isArray(value) ? `${value.length} items` : String(value ?? 'null');
+  }
+  if (row.kind === 'telemetry') {
+    const parts = [num(p.temperature_k, 'K'), `az ${deg(p.azimuth_rad)}`, `el ${deg(p.elevation_rad)}`,
+      num(p.power_w, 'W', 0), p.fault_code === 'none' ? (p.status ? 'in service' : 'out of service') : `fault: ${p.fault_code}`];
+    if (row.stream === 'scan') {
+      parts.push(p.scan_id ?? '', num(p.snr_db, 'dB'),
+        `progress ${typeof p.scan_progress === 'number' ? num(p.scan_progress * 100, '%', 0) : '—'}`);
+    }
+    return parts.filter(Boolean).join(' · ');
+  }
+  return p.message ?? p.type ?? '';
+}
+
 export default function RtaView() {
-  return <ServicePanel id="rta" title="Radio Telescope Array" controls={controls}
+  return <ServicePanel id="rta" title="Radio Telescope Array" controls={controls} summarize={summarize}
     description="100 dishes · Dynamic sub-arrays · One-second scan observations"
     resource={{ href: '/resources/arl.geojson', label: 'ARL site geometry' }} />;
 }
