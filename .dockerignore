@@ -1,0 +1,14 @@
+node_modules
+**/node_modules
+**/dist
+.git
+.env
+.env.*
+*.zip
+*.pdf
+!docs/arl-resources/*.pdf
+planning.txt
+simulator
+docs/arl-specs
+coverage
+*.log

@@ -1,0 +1,84 @@
+# Local development stack. Run: podman-compose -f podman-compose.yml up --build -d
+# Configure .env first. ARL API/simulator services are supplied separately by the ARL bundle.
+# If that bundle already runs a broker, point CONTAINER_MQTT_BROKER_ADDRESS at it and
+# start only postgres, backend, and frontend to avoid a host-port collision.
+services:
+  postgres:
+    image: docker.io/library/postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-arl}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-arl_dev_only}
+      POSTGRES_DB: ${POSTGRES_DB:-arl_monitor}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+
+  mosquitto:
+    image: docker.io/library/eclipse-mosquitto:2
+    ports:
+      - "127.0.0.1:1883:1883"
+    volumes:
+      - ./infra/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro,Z
+      - mqtt_data:/mosquitto/data
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_pub -h 127.0.0.1 -t healthcheck -m ok"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: src/backend/Containerfile
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-arl}:${POSTGRES_PASSWORD:-arl_dev_only}@postgres:5432/${POSTGRES_DB:-arl_monitor}?schema=public&connection_limit=10&pool_timeout=10
+      PORT: 3001
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      MQTT_BROKER_ADDRESS: ${CONTAINER_MQTT_BROKER_ADDRESS:-mosquitto}
+      MQTT_BROKER_PORT: ${MQTT_BROKER_PORT:-1883}
+      MQTT_BROKER_USER: ${MQTT_BROKER_USER:-}
+      MQTT_BROKER_PASSWORD: ${MQTT_BROKER_PASSWORD:-}
+      MQTT_PROTOCOL: ${MQTT_PROTOCOL:-mqtt}
+      MQTT_CLIENT_ID: ${MQTT_CLIENT_ID:-arl-monitor-ingestor}
+      ARL_API_URL: ${CONTAINER_ARL_API_URL:-http://host.containers.internal:8080}
+      ARL_API_TIMEOUT_MS: ${ARL_API_TIMEOUT_MS:-5000}
+      BATCH_INTERVAL_MS: ${BATCH_INTERVAL_MS:-5000}
+      BATCH_SIZE: ${BATCH_SIZE:-1000}
+      MAX_BUFFER_RECORDS: ${MAX_BUFFER_RECORDS:-20000}
+      MAX_BUFFER_BYTES: ${MAX_BUFFER_BYTES:-67108864}
+      MAX_MQTT_PAYLOAD_BYTES: ${MAX_MQTT_PAYLOAD_BYTES:-1048576}
+    ports:
+      - "127.0.0.1:3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "src/backend/healthcheck.js"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    stop_grace_period: 35s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: src/frontend/Containerfile
+    ports:
+      - "127.0.0.1:5173:8080"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  mqtt_data:

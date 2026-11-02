@@ -1,0 +1,43 @@
+1. What is your tech stack?
+	- react (for frontend)
+	- express and node.js (for backend)
+	- MQTT
+	- prisma (for the database)
+	- Podman (for the containerization and visualization)
+
+
+2. What is MQTT?
+	- MQTT is a publish-subscriber protocol designed for continuous lightweight communication. 
+	
+• How does MQTT work?
+	- it acts as central server that can receive or send info to devices called clients.
+
+
+3. How is your application going to connect to the MQTT broker?
+	- it is going to use the following environment variables:
+		MQTT_BROKER_ADDRESS, MQTT_BROKER_PORT, MQTT_BROKER_USER & MQTT_BROKER_PASSWORD
+
+
+• How are you going to store the data as it comes in?
+	- i'm going to store the data potentially on prisma but i also need to factor explicitly designed timestamps to factor in the varying frequencies and huge reliance on time-series data. this implementation is so that data can be efficiently queried for the specific window of time.
+	
+4. What is the initial architecture you are going to use?
+	- Express will need to run MQTT (the broker), specifically the MQTT client which will subscribe to the required topics using environment variables. As the Telemetry streams, data needs to be captured and stored in Prisma and then sent out to be displayed by the React frontend.
+	
+	- and also for the persistence layer, the shared shell needs to be implemented to encompass the two systems including the replay system and the alert system which the three services will plug into
+
+5. Which of the three services are you going to implement?
+	- The Radio Telescope Array
+	- The Mars Habitation Experiment
+	- On-demand Water Treatment
+
+• What order are you going to attempt them?
+	1. The Radio Telescope Array
+	2. On-demand Water Treatment
+	3. The Mars Habitation Experiment
+
+6. Why might the ARL request a bespoke solution over an off-the-shelf program?
+	- This is because these programs can be generalized and can plots and curves can be plotted out and generalized but this is problematic as an ARL request may need to be highly specified and deeply interconnected. 
+
+7. What do you want your application to look like?
+	- I want it to have structure and for everything to be clearly labeled and contained. I also want to it to have colors and overall aesthetically pleasing for the user. I also want it to feel spaced and easy to use (not too complex).

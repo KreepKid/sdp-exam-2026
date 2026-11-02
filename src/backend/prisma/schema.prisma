@@ -1,0 +1,93 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Service {
+  rta
+  mhe
+  owt
+}
+
+enum MessageKind {
+  telemetry
+  state
+  events
+}
+
+enum AlertSeverity {
+  info
+  warning
+  critical
+}
+
+enum AlertState {
+  raised
+  cleared
+}
+
+// Append-only history. Simulator time and server receipt time are intentionally separate.
+// A content digest makes retained redelivery and bulk retries idempotent.
+model TelemetryRecord {
+  id         String      @id @db.VarChar(64)
+  service    Service
+  entityId   String      @db.VarChar(128)
+  kind       MessageKind
+  stream     String      @db.VarChar(128)
+  topic      String      @db.VarChar(512)
+  observedAt DateTime    @db.Timestamptz(3)
+  receivedAt DateTime    @default(now()) @db.Timestamptz(3)
+  sequence   BigInt?
+  scanId     String?     @db.VarChar(128)
+  payload    Json        @db.JsonB
+
+  @@index([observedAt, id])
+  @@index([service, observedAt, id])
+  @@index([service, entityId, kind, stream, observedAt, id])
+  @@index([service, kind, stream, observedAt, id])
+  @@index([service, scanId, observedAt, id])
+  @@index([receivedAt], type: Brin)
+}
+
+// Current alert projection; all raised/cleared events also remain in TelemetryRecord.
+// Acknowledgment never changes the service's raised/cleared state.
+model Alert {
+  service        Service
+  externalId     String        @db.VarChar(128)
+  entityId       String        @db.VarChar(128)
+  type           String        @db.VarChar(128)
+  severity       AlertSeverity
+  state          AlertState
+  message        String
+  payload        Json          @db.JsonB
+  observedAt     DateTime      @db.Timestamptz(3)
+  lastEventId    String        @db.VarChar(64)
+  revision       Int           @default(1)
+  acknowledgedAt DateTime?     @db.Timestamptz(3)
+  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @db.Timestamptz(3)
+
+  @@id([service, externalId])
+  @@index([state, acknowledgedAt, severity, observedAt])
+  @@index([service, observedAt])
+}
+
+// No users, sessions, passwords, or researcher codes are stored here.
+model Command {
+  id           String   @id @db.Uuid
+  service      Service
+  entityId     String   @db.VarChar(128)
+  control      String   @db.VarChar(128)
+  value        Json     @db.JsonB
+  status       String   @default("dispatching") @db.VarChar(32)
+  response     Json?    @db.JsonB
+  requestedAt  DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([service, requestedAt])
+  @@index([status, requestedAt])
+}

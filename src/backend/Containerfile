@@ -1,0 +1,16 @@
+FROM docker.io/library/node:22-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends openssl
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY src/backend/package.json src/backend/package.json
+COPY src/frontend/package.json src/frontend/package.json
+COPY src/shared/package.json src/shared/package.json
+RUN npm ci --workspace @arl/backend --workspace @arl/shared --include-workspace-root
+COPY src/shared src/shared
+COPY src/backend src/backend
+COPY docs/arl-resources docs/arl-resources
+RUN npm run db:generate
+ENV NODE_ENV=production
+USER node
+EXPOSE 3001
+CMD ["sh", "-c", "npm run db:deploy && exec node src/backend/index.js"]

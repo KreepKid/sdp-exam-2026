@@ -1,0 +1,76 @@
+import { useMemo, useState } from 'react';
+import { EVENTS } from '@arl/shared';
+import { useLiveStore } from './stores/liveStore.js';
+import { useSensitiveAction } from './SensitiveActions.jsx';
+import { ReplayPanel } from './replay/ReplayPanel.jsx';
+
+export function ServicePanel({ id, title, description, controls, resource }) {
+  const latest = useLiveStore((state) => state.latest);
+  const topology = useLiveStore((state) => state.topologies[id]);
+  const connected = useLiveStore((state) => state.connected);
+  const broker = useLiveStore((state) => state.status?.broker);
+  const commands = useLiveStore((state) => state.commands);
+  const rows = useMemo(() => Object.values(latest).filter((row) => row.service === id), [latest, id]);
+  const open = useSensitiveAction();
+  const [choice, setChoice] = useState(0);
+  const [entity, setEntity] = useState(controls[0].entity);
+  const [value, setValue] = useState(JSON.stringify(controls[0].value));
+  const [error, setError] = useState('');
+  const [filter, setFilter] = useState('');
+  const filtered = rows.filter((row) => row.entityId.includes(filter) || row.stream.includes(filter));
+
+  const select = (index) => {
+    setChoice(index); setEntity(controls[index].entity); setValue(JSON.stringify(controls[index].value)); setError('');
+  };
+  const submit = (event) => {
+    event.preventDefault();
+    try {
+      const parsed = JSON.parse(value);
+      setError('');
+      open({ event: EVENTS.CONTROL, label: `Send ${controls[choice].key}`, payload: {
+        service: id, entityId: entity, control: controls[choice].key, value: parsed,
+      } });
+    } catch { setError('Enter a valid JSON value, such as true, 350, or "pressurise".'); }
+  };
+
+  return <section className={`service service-${id}`}>
+    <div className="section-heading service-heading"><div><p className="eyebrow">{id} / Independent service module</p>
+      <h2>{title}</h2><p className="muted">{description}</p></div>
+      <span className="badge">{rows.length} observed streams</span></div>
+    <div className="service-grid">
+      <section className="panel"><div className="section-heading"><h3>Latest telemetry & state</h3>
+        <label className="search-label">Filter<input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Entity or stream" /></label></div>
+        {!connected && <p className="muted">Disconnected. Previously received values may be stale.</p>}
+        {!filtered.length && <div className="empty-state"><span className="empty-symbol">⌁</span><h3>Waiting for observations</h3>
+          <p>Connect the backend and ARL services to the same MQTT broker. No sample data is fabricated.</p></div>}
+        <div className="stream-list">{filtered.slice(0, 40).map((row) => <details key={row.topic}>
+          <summary><strong>{row.entityId}</strong><span>{row.kind} / {row.stream}</span>
+            <time>{new Date(row.observedAt).toLocaleString()}</time></summary>
+          <small>Persistence at receipt: {row.persistence}. Check replay for committed records.</small>
+          <pre>{JSON.stringify(row.payload, null, 2)}</pre>
+        </details>)}</div>
+        {filtered.length > 40 && <small>Showing 40 of {filtered.length} streams. Use the filter to narrow the list.</small>}
+      </section>
+      <aside className="panel"><p className="eyebrow">Researcher authorization required</p><h3>Service controls</h3>
+        <form onSubmit={submit}>
+          <label>Control<select value={choice} onChange={(event) => select(Number(event.target.value))}>
+            {controls.map((control, index) => <option key={control.key} value={index}>{control.key}</option>)}</select></label>
+          <label>Target entity<input value={entity} onChange={(event) => setEntity(event.target.value)} required maxLength={128} /></label>
+          <label>Value (JSON)<textarea value={value} onChange={(event) => setValue(event.target.value)} required maxLength={8192} rows={3} /></label>
+          {error && <p role="alert">{error}</p>}
+          <button disabled={!connected || !broker}>Review control</button>
+        </form>
+        <p className="muted">The backend validates the target and value. The service checks operational preconditions.</p>
+        <details><summary>Service topology</summary><pre>{topology ? JSON.stringify(topology, null, 2) : 'Awaiting retained $topology.'}</pre></details>
+        {resource && <a className="resource-link" href={resource.href} target="_blank" rel="noreferrer">{resource.label} ↗</a>}
+      </aside>
+    </div>
+    <ReplayPanel service={id} />
+    <details className="panel"><summary>Command acknowledgments</summary>
+      <p className="muted">Broker delivery is not execution. States below come from the service. Codes are redacted.</p>
+      {Object.values(commands).filter((ack) => ack.service === id).map((ack) => <p key={ack.command_id}>
+        <code>{ack.command_id}</code> · {ack.control} · <strong>{ack.state}</strong> {ack.reason || ack.detail}
+      </p>)}
+    </details>
+  </section>;
+}
