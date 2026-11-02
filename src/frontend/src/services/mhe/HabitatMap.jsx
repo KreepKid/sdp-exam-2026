@@ -3,7 +3,8 @@ import {
   METRICS, ROOMS, ROOM_BY_ID, ROOM_METRICS, VIEWBOX, ageLabel, crewLocations,
   formatMetric, formatNumber, kelvinToCelsius, metricFill,
 } from './mheModel.js';
-import { useMheSnapshot, useMheStore } from './mheStore.js';
+import { useMheSnapshot } from './mheStore.js';
+import { useReplayStore } from '../../core/replay/replayStore.js';
 
 const clock = (ms) => (ms ? new Date(ms).toLocaleString() : '—');
 const valueFont = (str) => (str.length <= 4 ? 27 : str.length <= 6 ? 22 : str.length <= 8 ? 18 : 14);
@@ -106,9 +107,8 @@ function RoomDetail({ room, snap, metric }) {
 }
 
 export function HabitatMap({ metric, onMetric }) {
-  const { snapshot, historical } = useMheSnapshot();
-  const history = useMheStore((state) => state.history);
-  const goLive = useMheStore((state) => state.goLive);
+  const { snapshot, historical, asOf } = useMheSnapshot();
+  const stopReplay = useReplayStore((state) => state.stop);
   const [focus, setFocus] = useState('common');
   const metricDef = METRICS[metric];
   const { byRoom, outside, unknown } = useMemo(() => crewLocations(snapshot), [snapshot]);
@@ -129,8 +129,8 @@ export function HabitatMap({ metric, onMetric }) {
           {ROOM_METRICS.map((key) => <option key={key} value={key}>{METRICS[key].label} ({METRICS[key].unit || 'count'})</option>)}
         </select></label>
         {historical
-          ? <span className="badge warning">Historical · {clock(history?.records?.length ? snapshot.now : null)}
-            <button className="text-button" onClick={goLive}>Return to live</button></span>
+          ? <span className="badge warning">Replay · {clock(asOf)}
+            <button className="text-button" onClick={stopReplay}>Return to live</button></span>
           : <span className="badge">Live · {snapshot.streams} streams</span>}
       </div>
     </div>

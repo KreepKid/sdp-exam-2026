@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { METRICS, ROOMS, ROOM_COLORS, formatMetric } from './mheModel.js';
 import { useMheSeries, useMheStore } from './mheStore.js';
+import { useReplayActive, useReplayCursor, useReplayStore } from '../../core/replay/replayStore.js';
 
 const W = 760; const H = 300;
 const PAD = { l: 56, r: 16, t: 16, b: 32 };
 const PLOT_W = W - PAD.l - PAD.r;
 const PLOT_H = H - PAD.t - PAD.b;
-const localTime = (date) => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-const PRESETS = [['1 h', 3600e3], ['6 h', 6 * 3600e3], ['24 h', 24 * 3600e3], ['7 d', 7 * 24 * 3600e3]];
 
 // One polyline per room for the selected metric. `series` is a Map entityId → [{ts, payload}]
 // sourced from loaded history or the live buffer, so both draw through identical geometry.
@@ -37,6 +36,11 @@ function useChartGeometry(series, metric, hidden) {
 
 function Chart({ geometry, metric, asOf, hidden, onToggle }) {
   const { lines, x0, x1, y0, y1, flat } = geometry;
+  // Replaying reveals the window chronologically: samples after the playhead stay hidden, while
+  // the axes keep the full-window scale so the plot does not jump as time advances.
+  const shown = asOf === null ? lines : lines
+    .map((line) => ({ ...line, points: line.points.filter((point) => point.ts <= asOf) }))
+    .filter((line) => line.points.length);
   const x = (ts) => PAD.l + ((ts - x0) / (x1 - x0)) * PLOT_W;
   const y = (v) => PAD.t + (1 - (v - y0) / (y1 - y0)) * PLOT_H;
   const span = x1 - x0;
@@ -56,7 +60,7 @@ function Chart({ geometry, metric, asOf, hidden, onToggle }) {
         <text x={PAD.l - 8} y={y(v) + 4} textAnchor="end" fontSize={10} fill="#657980">{formatMetric(metric.key, v)}</text>
       </g>)}
       {xTicks.map((ts, i) => <text key={`x${i}`} x={x(ts)} y={H - 10} textAnchor="middle" fontSize={10} fill="#657980">{timeFmt(ts)}</text>)}
-      {lines.map((line) => <g key={line.id}>
+      {shown.map((line) => <g key={line.id}>
         <polyline fill="none" stroke={ROOM_COLORS[line.id]} strokeWidth={2} strokeLinejoin="round"
           points={line.points.map((p) => `${x(p.ts)},${y(p.value)}`).join(' ')} />
         {line.points.map((p, i) => <circle key={i} cx={x(p.ts)} cy={y(p.value)} r={line.points.length === 1 ? 3.5 : 1.6}
@@ -68,10 +72,10 @@ function Chart({ geometry, metric, asOf, hidden, onToggle }) {
       </g>}
     </svg>
     <div className="trend-legend">
-      {lines.map((line) => <button key={line.id} type="button" className="legend-chip" onClick={() => onToggle(line.id)}
+      {shown.map((line) => <button key={line.id} type="button" className="legend-chip" onClick={() => onToggle(line.id)}
         style={{ borderColor: ROOM_COLORS[line.id] }}>
         <i style={{ background: ROOM_COLORS[line.id] }} />{line.label}
-        <b>{formatMetric(metric.key, line.last)}</b></button>)}
+        <b>{formatMetric(metric.key, line.points.at(-1).value)}</b></button>)}
       {ROOMS.filter((room) => hidden.has(room.id)).map((room) => <button key={room.id} type="button"
         className="legend-chip off" onClick={() => onToggle(room.id)}><i />{room.short}</button>)}
     </div>
@@ -81,14 +85,12 @@ function Chart({ geometry, metric, asOf, hidden, onToggle }) {
 export function MheTrend({ metric, onMetric }) {
   const metricDef = METRICS[metric];
   const series = useMheSeries(metricDef.stream);
-  const mode = useMheStore((state) => state.mode);
-  const asOf = useMheStore((state) => state.asOf);
-  const history = useMheStore((state) => state.history);
-  const setAsOf = useMheStore((state) => state.setAsOf);
-  const goLive = useMheStore((state) => state.goLive);
-  const loadHistory = useMheStore((state) => state.loadHistory);
-  const [from, setFrom] = useState(() => localTime(new Date(Date.now() - 6 * 3600e3)));
-  const [to, setTo] = useState(() => localTime(new Date()));
+  const replaying = useReplayActive();
+  const asOf = useReplayCursor();
+  const from = useReplayStore((state) => state.from);
+  const to = useReplayStore((state) => state.to);
+  const seek = useReplayStore((state) => state.seek);
+  const stop = useReplayStore((state) => state.stop);
   const [hidden, setHidden] = useState(() => new Set());
   const geometry = useChartGeometry(series, metricDef, hidden);
 
@@ -101,42 +103,30 @@ export function MheTrend({ metric, onMetric }) {
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
-  const load = (event) => { event.preventDefault(); void loadHistory({ from, to }); };
-  const preset = (ms) => { const now = Date.now(); setFrom(localTime(new Date(now - ms))); setTo(localTime(new Date(now))); void loadHistory({ from: now - ms, to: now }); };
-  const historical = mode === 'history';
 
   return <section className="panel trend-panel">
     <div className="section-heading">
-      <div><p className="eyebrow">Time-series · {historical ? 'persisted history' : 'live buffer'}</p>
+      <div><p className="eyebrow">Time-series · {replaying ? 'global replay window' : 'live buffer'}</p>
         <h3>{metricDef.label} trend across rooms</h3>
-        <p className="muted">Plots the selected metric for all nine rooms. Load a window from the indexed
-          replay endpoint to see history; scrub to move the whole visualization to that instant.</p></div>
+        <p className="muted">Plots the selected metric for all nine rooms. Load a window in the global
+          playback bar to plot persisted history; the playhead reveals it sample by sample.</p></div>
       <label className="trend-metric">Metric<select value={metric} onChange={(event) => onMetric(event.target.value)}>
         {Object.values(METRICS).map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}</select></label>
     </div>
 
-    <Chart geometry={geometry} metric={metricDef} asOf={historical ? asOf : null} hidden={hidden} onToggle={toggle} />
+    <Chart geometry={geometry} metric={metricDef} asOf={replaying ? asOf : null} hidden={hidden} onToggle={toggle} />
 
-    {historical && <div className="trend-scrub">
-      <label>Scrub to instant
-        <input type="range" min={geometry.x0} max={geometry.x1} step={1000} value={asOf ?? geometry.x1}
-          onChange={(event) => setAsOf(Number(event.target.value))} />
+    {replaying && <div className="trend-scrub">
+      <label>Scrub the playhead
+        <input type="range" min={from} max={to} step={1000} value={Math.round(asOf ?? from)}
+          onChange={(event) => seek(Number(event.target.value))} />
       </label>
-      <span className="badge warning">Map & crew show {new Date(asOf ?? geometry.x1).toLocaleString()}</span>
-      <button className="secondary" onClick={goLive}>Return to live</button>
+      <span className="badge warning">Map & crew show {new Date(asOf).toLocaleString()}</span>
+      <button className="secondary" onClick={stop}>Return to live</button>
     </div>}
 
-    <form className="replay-form trend-form" onSubmit={load}>
-      <div className="trend-presets">{PRESETS.map(([label, ms]) => <button key={label} type="button"
-        className="secondary" disabled={history?.busy} onClick={() => preset(ms)}>{label}</button>)}</div>
-      <label>From<input type="datetime-local" value={from} onChange={(event) => setFrom(event.target.value)} required /></label>
-      <label>To<input type="datetime-local" value={to} onChange={(event) => setTo(event.target.value)} required /></label>
-      <button disabled={history?.busy}>{history?.busy ? `Loading… ${history.pages ?? 0}p` : 'Load history'}</button>
-    </form>
-    {history?.error && <p role="alert">{history.error}</p>}
-    {historical && <p className="muted" role="status">{history.records.length} persisted records loaded
-      {history.truncated ? ' (window truncated — narrow it for a complete plot)' : ''}. Read-only; replaying never issues controls.</p>}
-    {!historical && <p className="muted">Live mode: the buffer holds samples seen since this page loaded
-      (rooms every 300 s, vitals every 60 s). Load history for a longer window.</p>}
+    <p className="muted">{replaying
+      ? `${series.size} room series loaded from the replay window. Read-only; replaying never issues controls.`
+      : 'Live mode: the buffer holds samples seen since this page loaded (rooms every 300 s, vitals every 60 s). Load a replay window above for a longer view.'}</p>
   </section>;
 }

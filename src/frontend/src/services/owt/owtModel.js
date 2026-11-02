@@ -150,8 +150,10 @@ export function readingTone(field, value) {
 }
 
 // Simulator-time helpers: observedAt already carries the envelope `ts` (spec §1.2), so ages are
-// measured against the newest sample seen, never the browser clock.
-export const rowTs = (row) => (typeof row?.payload?.ts === 'number' ? row.payload.ts : Date.parse(row?.observedAt ?? '') || null);
+// measured against the newest sample seen, never the browser clock. Replay records carry a
+// pre-parsed numeric `ts`, which keeps the per-playhead path free of ISO parsing.
+export const rowTs = (row) => (typeof row?.ts === 'number' ? row.ts
+  : typeof row?.payload?.ts === 'number' ? row.payload.ts : Date.parse(row?.observedAt ?? '') || null);
 
 export function simNow(rows) {
   let now = null;
@@ -184,20 +186,6 @@ export function buildSnapshot(rows) {
     else if (row.kind === 'events' && row.stream === 'backwash') target.backwash = row.payload;
   }
   return { entities, streams, now: simNow(rows) };
-}
-
-// Point-in-time snapshot from persisted records: newest record per (entity, kind, stream) at or
-// before `asOf`, then the same builder. Drives history scrubbing of the diagram.
-export function snapshotAt(records, asOf) {
-  const best = new Map();
-  for (const record of records) {
-    const ts = rowTs(record);
-    if (ts === null || (asOf !== null && ts > asOf)) continue;
-    const key = `${record.entityId}|${record.kind}|${record.stream}`;
-    const prev = best.get(key);
-    if (!prev || ts >= rowTs(prev)) best.set(key, record);
-  }
-  return buildSnapshot([...best.values()]);
 }
 
 // Buckets telemetry records into per-entity, time-sorted sample arrays. Every OWT measurement

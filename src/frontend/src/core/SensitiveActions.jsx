@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { EVENTS } from '@arl/shared';
 import { request } from './socket.js';
 import { useAlertStore } from './stores/alertStore.js';
+import { useReplayActive } from './replay/replayStore.js';
 
 const ActionContext = createContext(null);
 export const useSensitiveAction = () => useContext(ActionContext);
@@ -21,6 +22,8 @@ export function SensitiveActions({ children }) {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
   const dialog = useRef(null);
+  // Replay mode locks live commands: the dialog stays readable but can no longer confirm.
+  const controlLocked = useReplayActive() && action?.event === EVENTS.CONTROL;
 
   useEffect(() => {
     if (action) dialog.current?.showModal();
@@ -33,6 +36,10 @@ export function SensitiveActions({ children }) {
 
   async function submit(event) {
     event.preventDefault();
+    if (controlLocked) {
+      setFeedback('Replay mode: live controls are locked. Return to live before sending commands.');
+      return;
+    }
     setBusy(true);
     const researcherCode = code;
     const explanation = action.requiresExplanation ? { resolution: reason } : {};
@@ -56,9 +63,11 @@ export function SensitiveActions({ children }) {
         <h2 id="researcher-title">{action?.label}</h2>
         <p>The ARL API must authorize a Researcher Code for this service.</p>
         {action?.event === EVENTS.CONTROL && <pre>{JSON.stringify(action.payload, null, 2)}</pre>}
+        {controlLocked && <p role="alert" className="notice">Replay mode is active, so this command cannot be
+          authorised or published. Return to live in the playback bar to send it.</p>}
         <label>Researcher Code
           <input type="password" value={code} onChange={(event) => setCode(event.target.value)}
-            autoComplete="off" maxLength={128} required autoFocus disabled={busy} />
+            autoComplete="off" maxLength={128} required autoFocus disabled={busy || controlLocked} />
         </label>
         {action?.requiresExplanation && <label>Resolution explanation
           <textarea rows={4} value={reason} onChange={(event) => setReason(event.target.value)}
@@ -68,7 +77,7 @@ export function SensitiveActions({ children }) {
         {feedback && <p role="alert">{feedback}</p>}
         <div className="actions">
           <button type="button" className="secondary" onClick={close} disabled={busy}>Cancel</button>
-          <button disabled={busy || incomplete}>{busy ? 'Validating…' : 'Validate and confirm'}</button>
+          <button disabled={busy || incomplete || controlLocked}>{busy ? 'Validating…' : 'Validate and confirm'}</button>
         </div>
         <small>No account or login. The code is never saved in browser storage.</small>
       </form>

@@ -3,6 +3,7 @@ import { useLiveConnection } from './useLiveConnection.js';
 import { useLiveStore } from './stores/liveStore.js';
 import { SensitiveActions } from './SensitiveActions.jsx';
 import { AlertAnnunciator } from './AlertAnnunciator.jsx';
+import { PlaybackControls } from './replay/PlaybackControls.jsx';
 import { servicePlugins } from '../services/registry.js';
 
 export function CoreShell() {
@@ -20,6 +21,7 @@ export function CoreShell() {
       </span>
     </header>
     <main>
+      <PlaybackControls />
       <div className="page-intro"><p className="eyebrow">ARL monitoring platform</p><h1>Research, in real time.</h1>
         <p>Three independent services. One operational view.</p></div>
       {error && <p role="alert" className="notice">{error}</p>}

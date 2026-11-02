@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { EVENTS } from '@arl/shared';
 import { useSensitiveAction } from '../../core/SensitiveActions.jsx';
 import { useLiveStore } from '../../core/stores/liveStore.js';
+import { useReplayActive } from '../../core/replay/replayStore.js';
 import {
   BACKWASH_COST_L, MAX_CLEANING_RATE_LPH, MAX_RESERVE_L, formatNumber,
 } from './owtModel.js';
@@ -33,11 +34,12 @@ export function OwtControls() {
   const connected = useLiveStore((state) => state.connected);
   const broker = useLiveStore((state) => state.status?.broker);
   const commands = useLiveStore((state) => state.commands);
+  const replaying = useReplayActive();
   const [rate, setRate] = useState(null);
   const [reserve, setReserve] = useState(null);
   const [error, setError] = useState('');
 
-  const canAct = connected && Boolean(broker) && !historical;
+  const canAct = connected && Boolean(broker) && !historical && !replaying;
   const treatment = snapshot.entities.treatment.state;
   const storage = snapshot.entities.storage;
   const intake = snapshot.entities.intake.state;
@@ -76,9 +78,11 @@ export function OwtControls() {
         <p className="muted">Each command opens the Researcher Code dialog. The ARL API must authorize the
           code for OWT before the backend publishes to the broker, so a code is required even for a toggle.</p></div>
       <span className={`badge${!canAct ? ' warning' : ''}`}>
-        {historical ? 'History — controls locked' : canAct ? 'Live · gated' : 'Backend or broker unavailable'}</span>
+        {replaying ? 'Replay — controls locked' : historical ? 'History — controls locked'
+          : canAct ? 'Live · gated' : 'Backend or broker unavailable'}</span>
     </div>
-    {historical && <p className="muted">Controls are disabled while viewing history. Return to live to act.</p>}
+    {(historical || replaying) && <p className="muted">Controls are locked while replaying history. Return to
+      live in the playback bar to act.</p>}
     {error && <p role="alert">{error}</p>}
 
     <div className="owt-control-grid">

@@ -116,7 +116,9 @@ export const kelvinToCelsius = celsius;
 
 // Simulator-time helpers: observedAt already carries the envelope `ts` (spec §1.2), so ages are
 // measured against the newest sample seen, never the browser clock which differs from mission time.
-export const rowTs = (row) => (typeof row?.payload?.ts === 'number' ? row.payload.ts : Date.parse(row?.observedAt ?? '') || null);
+// Replay records carry a pre-parsed numeric `ts`, which keeps the per-playhead path free of ISO parsing.
+export const rowTs = (row) => (typeof row?.ts === 'number' ? row.ts
+  : typeof row?.payload?.ts === 'number' ? row.payload.ts : Date.parse(row?.observedAt ?? '') || null);
 
 export function simNow(rows) {
   let now = null;
@@ -157,20 +159,6 @@ export function buildSnapshot(rows) {
     }
   }
   return { rooms, crew, habitat, streams, now: simNow(rows) };
-}
-
-// Point-in-time snapshot from a set of persisted records: keep the newest record per
-// (entity, kind, stream) at or before `asOf`, then reuse buildSnapshot. Drives history scrubbing.
-export function snapshotAt(records, asOf) {
-  const best = new Map();
-  for (const record of records) {
-    const ts = rowTs(record);
-    if (ts === null || (asOf !== null && ts > asOf)) continue;
-    const key = `${record.entityId}|${record.kind}|${record.stream}`;
-    const prev = best.get(key);
-    if (!prev || ts >= rowTs(prev)) best.set(key, record);
-  }
-  return buildSnapshot([...best.values()]);
 }
 
 // Buckets telemetry records into per-entity, time-sorted sample arrays for the trend chart.

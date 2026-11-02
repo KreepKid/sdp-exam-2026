@@ -4,7 +4,8 @@ import {
   STORAGE_CAPACITY_L, TONE_COLOR, VIEWBOX, activeAlertIds, ageLabel, formatNumber, formatReading,
   readingTone, tankLevel,
 } from './owtModel.js';
-import { useOwtSnapshot, useOwtStore } from './owtStore.js';
+import { useOwtSnapshot } from './owtStore.js';
+import { useReplayStore } from '../../core/replay/replayStore.js';
 
 const clock = (ms) => (ms ? new Date(ms).toLocaleString() : '—');
 const valueFont = (str) => (str.length <= 4 ? 26 : str.length <= 6 ? 21 : str.length <= 8 ? 17 : 13);
@@ -171,8 +172,8 @@ function EntityDetail({ entityId, snap }) {
 }
 
 export function OwtDiagram() {
-  const { snapshot, historical } = useOwtSnapshot();
-  const goLive = useOwtStore((state) => state.goLive);
+  const { snapshot, historical, asOf } = useOwtSnapshot();
+  const stopReplay = useReplayStore((state) => state.stop);
   const [focus, setFocus] = useState('intake');
 
   const intake = tankLevel(snapshot, 'intake');
@@ -198,8 +199,8 @@ export function OwtDiagram() {
           {ENTITIES.map((entity) => <option key={entity.id} value={entity.id}>{entity.label}</option>)}
         </select></label>
         {historical
-          ? <span className="badge warning">Historical · {clock(snapshot.now)}
-            <button className="text-button" onClick={goLive}>Return to live</button></span>
+          ? <span className="badge warning">Replay · {clock(asOf)}
+            <button className="text-button" onClick={stopReplay}>Return to live</button></span>
           : <span className="badge">Live · {snapshot.streams} streams</span>}
       </div>
     </div>

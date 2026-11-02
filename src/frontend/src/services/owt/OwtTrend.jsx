@@ -1,14 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { SERIES, SERIES_COLORS, SERIES_KEYS, formatNumber } from './owtModel.js';
 import { useOwtSeries, useOwtStore } from './owtStore.js';
+import { useReplayActive, useReplayCursor, useReplayStore } from '../../core/replay/replayStore.js';
 
 const W = 760; const H = 300;
 const PAD = { l: 62, r: 16, t: 16, b: 32 };
 const PLOT_W = W - PAD.l - PAD.r;
 const PLOT_H = H - PAD.t - PAD.b;
-const localTime = (date) => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-// The replay endpoint rejects windows longer than seven days, so the presets stop there.
-const PRESETS = [['6 h', 6 * 3600e3], ['24 h', 24 * 3600e3], ['7 d', 7 * 24 * 3600e3]];
 
 // One polyline per entity reporting the metric. `series` is a Map entityId → [{ts, payload}]
 // sourced from loaded history or the live buffer, so both draw through identical geometry.
@@ -40,6 +38,11 @@ const fmt = (metric, value) => formatNumber(value, metric.decimals);
 
 function Chart({ geometry, metric, asOf, hidden, onToggle }) {
   const { lines, x0, x1, y0, y1, flat } = geometry;
+  // Replaying reveals the window chronologically: samples after the playhead stay hidden, while
+  // the axes keep the full-window scale so the plot does not jump as time advances.
+  const shown = asOf === null ? lines : lines
+    .map((line) => ({ ...line, points: line.points.filter((point) => point.ts <= asOf) }))
+    .filter((line) => line.points.length);
   const x = (ts) => PAD.l + ((ts - x0) / (x1 - x0)) * PLOT_W;
   const y = (v) => PAD.t + (1 - (v - y0) / (y1 - y0)) * PLOT_H;
   const span = x1 - x0;
@@ -59,7 +62,7 @@ function Chart({ geometry, metric, asOf, hidden, onToggle }) {
         <text x={PAD.l - 8} y={y(v) + 4} textAnchor="end" fontSize={10} fill="#657980">{fmt(metric, v)}</text>
       </g>)}
       {xTicks.map((ts, i) => <text key={`x${i}`} x={x(ts)} y={H - 10} textAnchor="middle" fontSize={10} fill="#657980">{timeFmt(ts)}</text>)}
-      {lines.map((line) => <g key={line.id}>
+      {shown.map((line) => <g key={line.id}>
         <polyline fill="none" stroke={SERIES_COLORS[line.id]} strokeWidth={2} strokeLinejoin="round"
           points={line.points.map((p) => `${x(p.ts)},${y(p.value)}`).join(' ')} />
         {line.points.map((p, i) => <circle key={i} cx={x(p.ts)} cy={y(p.value)} r={line.points.length === 1 ? 3.5 : 1.6}
@@ -71,10 +74,10 @@ function Chart({ geometry, metric, asOf, hidden, onToggle }) {
       </g>}
     </svg>
     <div className="trend-legend">
-      {lines.map((line) => <button key={line.id} type="button" className="legend-chip" onClick={() => onToggle(line.id)}
+      {shown.map((line) => <button key={line.id} type="button" className="legend-chip" onClick={() => onToggle(line.id)}
         style={{ borderColor: SERIES_COLORS[line.id] }}>
         <i style={{ background: SERIES_COLORS[line.id] }} />{line.id}
-        <b>{fmt(metric, line.last)}</b></button>)}
+        <b>{fmt(metric, line.points.at(-1).value)}</b></button>)}
       {Object.keys(metric.fields).filter((id) => hidden.has(id)).map((id) => <button key={id} type="button"
         className="legend-chip off" onClick={() => onToggle(id)}><i />{id}</button>)}
     </div>
@@ -83,15 +86,13 @@ function Chart({ geometry, metric, asOf, hidden, onToggle }) {
 
 export function OwtTrend() {
   const series = useOwtSeries();
-  const mode = useOwtStore((state) => state.mode);
-  const asOf = useOwtStore((state) => state.asOf);
-  const history = useOwtStore((state) => state.history);
-  const setAsOf = useOwtStore((state) => state.setAsOf);
-  const goLive = useOwtStore((state) => state.goLive);
-  const loadHistory = useOwtStore((state) => state.loadHistory);
+  const replaying = useReplayActive();
+  const asOf = useReplayCursor();
+  const from = useReplayStore((state) => state.from);
+  const to = useReplayStore((state) => state.to);
+  const seek = useReplayStore((state) => state.seek);
+  const stop = useReplayStore((state) => state.stop);
   const [metricKey, setMetricKey] = useState('tank_volume_l');
-  const [from, setFrom] = useState(() => localTime(new Date(Date.now() - 6 * 3600e3)));
-  const [to, setTo] = useState(() => localTime(new Date()));
   const [hidden, setHidden] = useState(() => new Set());
   const metric = SERIES[metricKey];
   const geometry = useChartGeometry(series, metric, hidden);
@@ -105,46 +106,30 @@ export function OwtTrend() {
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
-  const load = (event) => { event.preventDefault(); void loadHistory({ from, to }); };
-  const preset = (ms) => {
-    const now = Date.now();
-    setFrom(localTime(new Date(now - ms))); setTo(localTime(new Date(now)));
-    void loadHistory({ from: now - ms, to: now });
-  };
-  const historical = mode === 'history';
 
   return <section className="panel trend-panel">
     <div className="section-heading">
-      <div><p className="eyebrow">Time-series · {historical ? 'persisted history' : 'live buffer'}</p>
+      <div><p className="eyebrow">Time-series · {replaying ? 'global replay window' : 'live buffer'}</p>
         <h3>{metric.label} trend</h3>
-        <p className="muted">{metric.note} Load a window from the indexed replay endpoint to see history;
-          scrub to move the whole visualization to that instant.</p></div>
+        <p className="muted">{metric.note} Load a window in the global playback bar to plot persisted
+          history; the playhead reveals it sample by sample.</p></div>
       <label className="trend-metric">Metric<select value={metricKey} onChange={(event) => setMetricKey(event.target.value)}>
         {SERIES_KEYS.map((key) => <option key={key} value={key}>{SERIES[key].label}</option>)}</select></label>
     </div>
 
-    <Chart geometry={geometry} metric={metric} asOf={historical ? asOf : null} hidden={hidden} onToggle={toggle} />
+    <Chart geometry={geometry} metric={metric} asOf={replaying ? asOf : null} hidden={hidden} onToggle={toggle} />
 
-    {historical && <div className="trend-scrub">
-      <label>Scrub to instant
-        <input type="range" min={geometry.x0} max={geometry.x1} step={60000} value={asOf ?? geometry.x1}
-          onChange={(event) => setAsOf(Number(event.target.value))} />
+    {replaying && <div className="trend-scrub">
+      <label>Scrub the playhead
+        <input type="range" min={from} max={to} step={1000} value={Math.round(asOf ?? from)}
+          onChange={(event) => seek(Number(event.target.value))} />
       </label>
-      <span className="badge warning">Diagram shows {new Date(asOf ?? geometry.x1).toLocaleString()}</span>
-      <button className="secondary" onClick={goLive}>Return to live</button>
+      <span className="badge warning">Diagram shows {new Date(asOf).toLocaleString()}</span>
+      <button className="secondary" onClick={stop}>Return to live</button>
     </div>}
 
-    <form className="replay-form trend-form" onSubmit={load}>
-      <div className="trend-presets">{PRESETS.map(([label, ms]) => <button key={label} type="button"
-        className="secondary" disabled={history?.busy} onClick={() => preset(ms)}>{label}</button>)}</div>
-      <label>From<input type="datetime-local" value={from} onChange={(event) => setFrom(event.target.value)} required /></label>
-      <label>To<input type="datetime-local" value={to} onChange={(event) => setTo(event.target.value)} required /></label>
-      <button disabled={history?.busy}>{history?.busy ? `Loading… ${history.pages ?? 0}p` : 'Load history'}</button>
-    </form>
-    {history?.error && <p role="alert">{history.error}</p>}
-    {historical && <p className="muted" role="status">{history.records.length} persisted records loaded
-      {history.truncated ? ' (window truncated — narrow it for a complete plot)' : ''}. Read-only; replaying never issues controls.</p>}
-    {!historical && <p className="muted">Live mode: the buffer holds samples seen since this page loaded
-      (the plant reports every 1,800 s, the slowest service at the ARL). Load history for a longer window.</p>}
+    <p className="muted">{replaying
+      ? `${series.size} entity series loaded from the replay window. Read-only; replaying never issues controls.`
+      : 'Live mode: the buffer holds samples seen since this page loaded (the plant reports every 1,800 s, the slowest service at the ARL). Load a replay window above for a longer view.'}</p>
   </section>;
 }
