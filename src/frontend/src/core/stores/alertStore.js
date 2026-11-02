@@ -5,7 +5,9 @@ const key = (alert) => `${alert.service}:${alert.externalId}`;
 const priority = { critical: 3, warning: 2, info: 1 };
 const compact = (alerts) => Object.fromEntries(Object.values(alerts)
   .filter((alert) => alert.state === 'raised' || !alert.acknowledgedAt)
-  .sort((a, b) => priority[b.severity] - priority[a.severity] || b.observedAt.localeCompare(a.observedAt))
+  // Unresolved alerts stay above resolved ones so the active list is always read first.
+  .sort((a, b) => Number(Boolean(a.resolvedAt)) - Number(Boolean(b.resolvedAt))
+    || priority[b.severity] - priority[a.severity] || b.observedAt.localeCompare(a.observedAt))
   .slice(0, 1000).map((alert) => [key(alert), alert]));
 
 export const useAlertStore = create(persist((set) => ({

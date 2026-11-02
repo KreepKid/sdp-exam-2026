@@ -41,13 +41,25 @@ main { width: min(1440px, 90%); margin: 0 auto; }
 .badge { display: inline-block; font-size: 10px; font-weight: 600; letter-spacing: .4px; padding: 6px 10px; border-radius: 5px; background: #edf4f2; color: #3b7166; white-space: nowrap; }
 .badge.warning { background: #fff2dd; color: #926820; }
 .annunciator .muted { font-size: 13px; margin-bottom: 0; }
-.alert-row { display: flex; align-items: center; gap: 18px; border-left: 3px solid #79a8c0; background: #f8fafb; padding: 13px 16px; margin-top: 12px; border-radius: 5px; }
+.alert-row { display: flex; align-items: flex-start; gap: 18px; border-left: 3px solid #79a8c0; background: #f8fafb; padding: 13px 16px; margin-top: 12px; border-radius: 5px; }
 .alert-row.critical { border-color: #c34f5b; background: #fff5f6; }
 .alert-row.warning { border-color: #d7a345; background: #fffaf0; }
+.alert-row.resolved { border-color: #9bb8b0; background: #f5f9f7; }
 .alert-row > div { flex: 1; }
 .alert-row strong { font-size: 12px; }
 .alert-row p { font-size: 13px; margin: 4px 0; }
 .alert-row button { font-size: 11px; }
+.alert-meta { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 8px 0 0; }
+.alert-meta > div { display: flex; align-items: baseline; gap: 6px; font-size: 11px; }
+.alert-meta dt { color: #7b9096; font-weight: 600; }
+.alert-meta dd { margin: 0; color: #28464e; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.state-chip { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .3px; padding: 2px 8px; border-radius: 10px; background: #edf4f2; color: #3b7166; }
+.state-chip.raised { background: #fff2dd; color: #926820; }
+.state-chip.acknowledged { background: #e9f1f8; color: #35648d; }
+.state-chip.resolved { background: #e7f4ec; color: #22795a; }
+.alert-resolution { font-size: 12px; background: #eef5f2; border-radius: 5px; padding: 8px 10px; margin: 10px 0 0; color: #345d55; }
+.alert-row > .alert-actions { display: flex; flex-direction: column; gap: 8px; flex: 0 0 auto; }
+.alert-actions button { white-space: nowrap; }
 .service-heading { margin-top: 36px; }
 .service-heading h2 { font-size: 27px; }
 .service-heading .muted { margin-bottom: 0; font-size: 13px; }
@@ -114,6 +126,7 @@ dialog p { font-size: 13px; }
   .panel, .annunciator { padding: 20px; }
   .alert-row { flex-wrap: wrap; }
   .alert-row > div { min-width: 55%; }
+  .alert-row > .alert-actions { min-width: 0; margin-left: auto; flex-direction: row; }
   .alert-row button { margin-left: auto; }
   .stream-list summary time { display: block; margin: 4px 0 0; }
 }

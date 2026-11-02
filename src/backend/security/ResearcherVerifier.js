@@ -6,7 +6,8 @@ export const researcherCode = z.string().trim().min(1).max(128);
 
 export class ResearcherVerifier {
   constructor({ baseUrl, timeoutMs = 5000, fetchImpl = fetch }) {
-    this.url = `${baseUrl.replace(/\/$/, '')}/v1/researchers/verify`;
+    this.baseUrl = baseUrl.replace(/\/$/, '');
+    this.url = `${this.baseUrl}/v1/researchers/verify`;
     this.timeoutMs = timeoutMs;
     this.fetch = fetchImpl;
   }
@@ -32,6 +33,28 @@ export class ResearcherVerifier {
     } catch (error) {
       if (error instanceof ActionError) throw error;
       throw new ActionError('api_unavailable', 'ARL verification is unavailable; no action was authorized.', 503);
+    }
+  }
+
+  // Audit identity for an already verified code. Only the register name is retained so alert
+  // records can be attributed without storing the researcher code itself.
+  async identify(code) {
+    code = researcherCode.parse(code);
+    try {
+      const response = await this.fetch(`${this.baseUrl}/v1/researchers/${encodeURIComponent(code)}`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(this.timeoutMs),
+        redirect: 'error',
+      });
+      if (!response.ok) throw new Error('ARL API unavailable');
+      const researcher = await response.json();
+      const name = typeof researcher?.name === 'string' ? researcher.name.trim().slice(0, 128) : '';
+      if (!name) throw new Error('Invalid API response');
+      return { code, name };
+    } catch (error) {
+      if (error instanceof ActionError) throw error;
+      throw new ActionError('api_unavailable', 'ARL researcher lookup is unavailable; no action was authorized.', 503);
     }
   }
 }

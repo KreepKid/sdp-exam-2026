@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ResearcherVerifier } from '../security/ResearcherVerifier.js';
 import { buildReplayQuery } from '../replay/router.js';
-import { resetsAcknowledgment } from '../alerts/AlertService.js';
+import { resetsAcknowledgment, AlertService } from '../alerts/AlertService.js';
 import { loadConfig } from '../config.js';
 
 const response = (data, status = 200) => new Response(JSON.stringify(data), { status });
@@ -58,6 +58,44 @@ test('escalations and re-raises re-annunciate, clears do not acknowledge', () =>
   assert.equal(resetsAcknowledgment({ state: 'raised', severity: 'warning' }, { state: 'raised', severity: 'critical' }), true);
   assert.equal(resetsAcknowledgment({ state: 'cleared', severity: 'warning' }, { state: 'raised', severity: 'warning' }), true);
   assert.equal(resetsAcknowledgment({ state: 'raised', severity: 'critical' }, { state: 'cleared', severity: 'critical' }), false);
+});
+
+test('resolution demands an authorized researcher code and a written explanation before any write', async () => {
+  const touched = [];
+  const prisma = { $transaction: () => { touched.push('database'); throw new Error('database must not be reached'); } };
+  const verifier = {
+    verify: async (code, service) => {
+      touched.push(`verify:${service}:${code}`);
+      if (code !== 'permitted-code') {
+        const error = new Error('Researcher Code is not permitted for this service.');
+        Object.assign(error, { code: 'researcher_not_permitted', status: 403 });
+        throw error;
+      }
+    },
+    identify: async (code) => { touched.push(`identify:${code}`); return { code, name: 'Amara Sithole' }; },
+  };
+  const alerts = new AlertService({ prisma, verifier, emit: () => {} });
+  const request = { service: 'rta', externalId: 'alert-1', revision: 2, researcherCode: 'permitted-code' };
+
+  await assert.rejects(() => alerts.resolve({ ...request, resolution: '   ' }), (error) => error.code === 'resolution_required');
+  await assert.rejects(() => alerts.resolve({ ...request, resolution: 'x'.repeat(2001) }), (error) => error.code === 'resolution_required');
+  await assert.rejects(() => alerts.resolve({ ...request, resolution: 'Sensor replaced.', researcherCode: 'denied-code' }),
+    (error) => error.code === 'researcher_not_permitted');
+  assert.deepEqual(touched, ['verify:rta:denied-code']);
+});
+
+test('researcher identity for the audit trail comes from the register, never from the code itself', async () => {
+  const calls = [];
+  const verifier = new ResearcherVerifier({ baseUrl: 'http://arl-api:8080', fetchImpl: async (url, options) => {
+    calls.push({ url, method: options.method });
+    return response({ code: 'arl-as3', name: '  Amara Sithole  ', experiments: ['rta'], status: 'active' });
+  } });
+  assert.deepEqual(await verifier.identify('arl-as3'), { code: 'arl-as3', name: 'Amara Sithole' });
+  assert.deepEqual(calls, [{ url: 'http://arl-api:8080/v1/researchers/arl-as3', method: 'GET' }]);
+  for (const body of [{}, { name: '   ' }, { code: 'arl-as3' }]) {
+    const offline = new ResearcherVerifier({ baseUrl: 'http://arl-api', fetchImpl: async () => response(body) });
+    await assert.rejects(() => offline.identify('arl-as3'), (error) => error.code === 'api_unavailable');
+  }
 });
 
 test('configuration requires PostgreSQL and enforces a 5–10 second interval', () => {

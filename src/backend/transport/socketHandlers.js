@@ -11,6 +11,9 @@ const controlRequest = z.object({
 const alertRequest = z.object({
   service, externalId: z.string().min(1).max(128), revision: z.number().int().positive(), researcherCode,
 }).strict();
+const resolveRequest = alertRequest.extend({
+  resolution: z.string().trim().min(3).max(2000),
+}).strict();
 
 export function registerSocketHandlers(shell) {
   const attempts = new Map();
@@ -48,6 +51,7 @@ export function registerSocketHandlers(shell) {
     handle(EVENTS.SYNC, z.object({}).strict(), () => shell.snapshot());
     handle(EVENTS.CONTROL, controlRequest, (data) => shell.commands.send(data));
     handle(EVENTS.ACKNOWLEDGE_ALERT, alertRequest, (data) => shell.alerts.acknowledge(data));
+    handle(EVENTS.RESOLVE_ALERT, resolveRequest, (data) => shell.alerts.resolve(data));
   });
 
   return async () => {

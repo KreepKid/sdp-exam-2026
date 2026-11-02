@@ -9,6 +9,7 @@ export const EVENTS = Object.freeze({
   EVENT: 'service:event',
   ALERT: 'alert:updated',
   ACKNOWLEDGE_ALERT: 'alert:acknowledge',
+  RESOLVE_ALERT: 'alert:resolve',
   CONTROL: 'service:control',
   COMMAND_ACK: 'command:ack',
 });

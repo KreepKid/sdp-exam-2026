@@ -6,9 +6,18 @@ import { useAlertStore } from './stores/alertStore.js';
 const ActionContext = createContext(null);
 export const useSensitiveAction = () => useContext(ActionContext);
 
+const alertEvents = [EVENTS.ACKNOWLEDGE_ALERT, EVENTS.RESOLVE_ALERT];
+
+function feedbackFor(event, result) {
+  if (event === EVENTS.RESOLVE_ALERT) return 'Alert resolved. The explanation is stored with the alert lifecycle.';
+  if (event === EVENTS.ACKNOWLEDGE_ALERT) return 'Alert acknowledged. Its underlying service condition is unchanged.';
+  return `Command ${result.commandId}: ${result.status}. Watch service acknowledgments for completion.`;
+}
+
 export function SensitiveActions({ children }) {
   const [action, setAction] = useState(null);
   const [code, setCode] = useState('');
+  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
   const dialog = useRef(null);
@@ -18,20 +27,21 @@ export function SensitiveActions({ children }) {
     else dialog.current?.close();
   }, [action]);
 
-  const close = () => { if (!busy) { setAction(null); setCode(''); } };
-  const open = (next) => { setCode(''); setFeedback(''); setAction(next); };
+  const close = () => { if (!busy) { setAction(null); setCode(''); setReason(''); } };
+  const open = (next) => { setCode(''); setReason(''); setFeedback(''); setAction(next); };
+  const incomplete = !code.trim() || (action?.requiresExplanation && reason.trim().length < 3);
 
   async function submit(event) {
     event.preventDefault();
     setBusy(true);
     const researcherCode = code;
+    const explanation = action.requiresExplanation ? { resolution: reason } : {};
     setCode('');
+    setReason('');
     try {
-      const result = await request(action.event, { ...action.payload, researcherCode });
-      if (action.event === EVENTS.ACKNOWLEDGE_ALERT) useAlertStore.getState().upsert(result);
-      setFeedback(result.commandId
-        ? `Command ${result.commandId}: ${result.status}. Watch service acknowledgments for completion.`
-        : 'Alert acknowledged. Its underlying service condition is unchanged.');
+      const result = await request(action.event, { ...action.payload, ...explanation, researcherCode });
+      if (alertEvents.includes(action.event)) useAlertStore.getState().upsert(result);
+      setFeedback(feedbackFor(action.event, result));
       setAction(null);
     } catch (error) { setFeedback(error.message); }
     finally { setBusy(false); }
@@ -50,10 +60,15 @@ export function SensitiveActions({ children }) {
           <input type="password" value={code} onChange={(event) => setCode(event.target.value)}
             autoComplete="off" maxLength={128} required autoFocus disabled={busy} />
         </label>
+        {action?.requiresExplanation && <label>Resolution explanation
+          <textarea rows={4} value={reason} onChange={(event) => setReason(event.target.value)}
+            minLength={3} maxLength={2000} required disabled={busy}
+            placeholder="What was done, and what evidence shows this condition is resolved?" />
+        </label>}
         {feedback && <p role="alert">{feedback}</p>}
         <div className="actions">
           <button type="button" className="secondary" onClick={close} disabled={busy}>Cancel</button>
-          <button disabled={busy || !code.trim()}>{busy ? 'Validating…' : 'Validate and confirm'}</button>
+          <button disabled={busy || incomplete}>{busy ? 'Validating…' : 'Validate and confirm'}</button>
         </div>
         <small>No account or login. The code is never saved in browser storage.</small>
       </form>

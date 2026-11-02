@@ -16,7 +16,7 @@ async function eventually(check) {
 // Opt-in only: apply migrations to a dedicated test schema, then set TEST_DATABASE_URL.
 // Uses a real local MQTT broker and PostgreSQL; only the ARL verification response is stubbed.
 test('end-to-end MQTT, Socket.IO, bulk persistence, replay, and sensitive actions', {
-  skip: !process.env.TEST_DATABASE_URL, timeout: 30000,
+  skip: !process.env.TEST_DATABASE_URL, timeout: 45000,
 }, async (t) => {
   const config = loadConfig({
     DATABASE_URL: process.env.TEST_DATABASE_URL,
@@ -27,7 +27,13 @@ test('end-to-end MQTT, Socket.IO, bulk persistence, replay, and sensitive action
   });
   const shell = new CoreShell({ ...config, PORT: 0 });
   const requests = [];
-  shell.verifier.fetch = async (_url, options) => {
+  const identities = [];
+  shell.verifier.fetch = async (url, options) => {
+    if (options.method === 'GET') {
+      identities.push(decodeURIComponent(String(url).split('/').pop()));
+      return new Response(JSON.stringify({ code: 'permitted-test-code', name: 'Amara Sithole',
+        experiments: ['rta'], status: 'active' }));
+    }
     const body = JSON.parse(options.body);
     requests.push(body);
     const valid = body.code === 'permitted-test-code' && body.service === 'rta';
@@ -81,15 +87,37 @@ test('end-to-end MQTT, Socket.IO, bulk persistence, replay, and sensitive action
   const deniedAck = await request(EVENTS.ACKNOWLEDGE_ALERT, { service: 'rta', externalId: alertId, revision: first.revision, researcherCode: 'invalid-test-code' });
   assert.equal(deniedAck.ok, false);
   const acceptedAck = await request(EVENTS.ACKNOWLEDGE_ALERT, { service: 'rta', externalId: alertId, revision: first.revision, researcherCode: 'permitted-test-code' });
-  assert.equal(acceptedAck.ok, true);
+  assert.equal(acceptedAck.ok, true, JSON.stringify(acceptedAck));
   assert.equal(acceptedAck.data.state, 'raised');
   assert.ok(acceptedAck.data.acknowledgedAt);
+  assert.equal(acceptedAck.data.acknowledgedBy, 'Amara Sithole');
   await publish('arl/rta/events/alert', { ...raised, ts: ts + 1, seq: 2, severity: 'critical' });
   await eventually(() => alerts.some((alert) => alert.externalId === alertId && alert.severity === 'critical'));
   const escalated = alerts.findLast((alert) => alert.externalId === alertId);
   assert.equal(escalated.acknowledgedAt, null);
+  assert.equal(escalated.acknowledgedBy, null);
   const staleAck = await request(EVENTS.ACKNOWLEDGE_ALERT, { service: 'rta', externalId: alertId, revision: first.revision, researcherCode: 'permitted-test-code' });
   assert.equal(staleAck.ok, false);
+
+  const explanation = 'Replaced the dish cryocooler cartridge and re-ran a calibration scan.';
+  const unresolved = await request(EVENTS.RESOLVE_ALERT, { service: 'rta', externalId: alertId,
+    revision: escalated.revision, resolution: '   ', researcherCode: 'permitted-test-code' });
+  assert.equal(unresolved.ok, false);
+  const deniedResolve = await request(EVENTS.RESOLVE_ALERT, { service: 'rta', externalId: alertId,
+    revision: escalated.revision, resolution: explanation, researcherCode: 'invalid-test-code' });
+  assert.equal(deniedResolve.ok, false);
+  const resolved = await request(EVENTS.RESOLVE_ALERT, { service: 'rta', externalId: alertId,
+    revision: escalated.revision, resolution: explanation, researcherCode: 'permitted-test-code' });
+  assert.equal(resolved.ok, true);
+  assert.ok(resolved.data.resolvedAt);
+  assert.ok(resolved.data.acknowledgedAt);
+  assert.equal(resolved.data.resolution, explanation);
+  assert.equal(resolved.data.resolvedBy, 'Amara Sithole');
+  // Resolution records operator closure; the service-owned raised/cleared state is untouched.
+  assert.equal(resolved.data.state, 'raised');
+  const ackAfterResolve = await request(EVENTS.ACKNOWLEDGE_ALERT, { service: 'rta', externalId: alertId,
+    revision: resolved.data.revision, researcherCode: 'permitted-test-code' });
+  assert.equal(ackAfterResolve.ok, false);
 
   const denied = await request(EVENTS.CONTROL, { service: 'owt', entityId: 'treatment', control: 'enable_treatment', value: true, researcherCode: 'permitted-test-code' });
   assert.equal(denied.ok, false);
@@ -108,12 +136,43 @@ test('end-to-end MQTT, Socket.IO, bulk persistence, replay, and sensitive action
   assert.equal(audit.status, 'completed');
   assert.equal(JSON.stringify(audit).includes('permitted-test-code'), false);
   const snapshot = await request(EVENTS.SYNC, {});
-  assert.ok(snapshot.data.alerts.some((alert) => alert.externalId === alertId));
-  assert.equal(requests.length, 5);
+  const syncedAlert = snapshot.data.alerts.find((alert) => alert.externalId === alertId);
+  assert.ok(syncedAlert);
+  assert.ok(syncedAlert.acknowledgedAt);
+  assert.ok(syncedAlert.resolvedAt);
+  assert.equal(syncedAlert.resolution, explanation);
+  assert.equal(syncedAlert.acknowledgedBy, 'Amara Sithole');
+  assert.equal(syncedAlert.resolvedBy, 'Amara Sithole');
+  assert.equal(requests.length, 8);
+  // accepted ack, stale ack, resolve, and the post-resolve ack attempt each resolve an identity.
+  assert.equal(identities.length, 4);
   const missingCode = await request(EVENTS.CONTROL, { service: 'rta', entityId: 'dish-099', control: 'enable_dish', value: true });
   assert.equal(missingCode.ok, false);
   shell.verifier.fetch = async () => { throw new Error('API offline'); };
   const unavailable = await request(EVENTS.CONTROL, { service: 'rta', entityId: 'dish-099', control: 'enable_dish', value: true, researcherCode: 'permitted-test-code' });
   assert.equal(unavailable.error.code, 'api_unavailable');
   assert.equal(commands.length, 1);
+
+  // Alert lifecycle lives in PostgreSQL, so a fresh process must see the same acknowledged/resolved state.
+  await shell.stop();
+  const restarted = new CoreShell({ ...config, PORT: 0 });
+  restarted.verifier.fetch = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    const valid = body.code === 'permitted-test-code' && body.service === 'rta';
+    return new Response(JSON.stringify({ valid, reason: valid ? null : 'not_permitted' }));
+  };
+  t.after(async () => { await restarted.stop(); });
+  await restarted.start();
+  await eventually(() => restarted.status().ready);
+  const restored = (await restarted.alerts.snapshot()).alerts.find((alert) => alert.externalId === alertId);
+  assert.ok(restored, 'resolved alert must survive a backend restart');
+  assert.ok(restored.acknowledgedAt);
+  assert.ok(restored.resolvedAt);
+  assert.equal(restored.resolution, explanation);
+  assert.equal(restored.resolvedBy, 'Amara Sithole');
+  assert.equal(restored.acknowledgedBy, 'Amara Sithole');
+  const audited = await (await fetch(`http://127.0.0.1:${restarted.http.address().port}/api/alerts`)).json();
+  assert.equal(audited.alerts.find((alert) => alert.externalId === alertId).resolution, explanation);
+  // The researcher code used for authorization is never persisted or served.
+  assert.equal(JSON.stringify(audited).includes('permitted-test-code'), false);
 });

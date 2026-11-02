@@ -68,12 +68,19 @@ model Alert {
   lastEventId    String        @db.VarChar(64)
   revision       Int           @default(1)
   acknowledgedAt DateTime?     @db.Timestamptz(3)
+  // Operator closure of the alert; the service-owned raised/cleared state is never overwritten.
+  // Only the researcher register name is stored, never the code supplied for verification.
+  resolvedAt     DateTime?     @db.Timestamptz(3)
+  resolution     String?
+  acknowledgedBy String?       @db.VarChar(128)
+  resolvedBy     String?       @db.VarChar(128)
   createdAt      DateTime      @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime      @updatedAt @db.Timestamptz(3)
 
   @@id([service, externalId])
   @@index([state, acknowledgedAt, severity, observedAt])
   @@index([service, observedAt])
+  @@index([resolvedAt])
 }
 
 // No users, sessions, passwords, or researcher codes are stored here.
