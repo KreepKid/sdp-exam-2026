@@ -13,7 +13,7 @@ function emptyState(id, connected, status, filter) {
   return ['Subscribed, waiting for observations', `No arl/${id} message has arrived yet. Retained state appears immediately; telemetry at the service's own cadence. No sample data is fabricated.`];
 }
 
-export function ServicePanel({ id, title, description, controls, resource, summarize }) {
+export function ServicePanel({ id, title, description, controls, resource, summarize, children }) {
   const latest = useLiveStore((state) => state.latest);
   const topology = useLiveStore((state) => state.topologies[id]);
   const connected = useLiveStore((state) => state.connected);
@@ -76,6 +76,7 @@ export function ServicePanel({ id, title, description, controls, resource, summa
         {resource && <a className="resource-link" href={resource.href} target="_blank" rel="noreferrer">{resource.label} ↗</a>}
       </aside>
     </div>
+    {children}
     <ReplayPanel service={id} />
     <details className="panel"><summary>Command acknowledgments</summary>
       <p className="muted">Broker delivery is not execution. States below come from the service. Codes are redacted.</p>

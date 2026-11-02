@@ -1,4 +1,5 @@
 import { ServicePanel } from '../../core/ServicePanel.jsx';
+import { ScanImagePanel } from './ScanImagePanel.jsx';
 
 const controls = [
   { key: 'start_scan', entity: 'main', value: true },
@@ -44,5 +45,7 @@ function summarize(row) {
 export default function RtaView() {
   return <ServicePanel id="rta" title="Radio Telescope Array" controls={controls} summarize={summarize}
     description="100 dishes · Dynamic sub-arrays · One-second scan observations"
-    resource={{ href: '/resources/arl.geojson', label: 'ARL site geometry' }} />;
+    resource={{ href: '/resources/arl.geojson', label: 'ARL site geometry' }}>
+    <ScanImagePanel />
+  </ServicePanel>;
 }
